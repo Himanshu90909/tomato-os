@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  gateway:
+    build: .
+    command: ["python3", "-m", "uvicorn", "services.gateway.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "4"]
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      POLLINATIONS_API_KEY: ${POLLINATIONS_API_KEY}
+      TOMATO_EVAL_HOOKS: ${TOMATO_EVAL_HOOKS:-1}
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/healthz')\""]
+      interval: 10s
+      retries: 5
+
+  control:
+    build: .
+    command: ["python3", "-m", "uvicorn", "services.control.main:app", "--host", "0.0.0.0", "--port", "8081"]
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+      TOMATO_EVAL_HOOKS: ${TOMATO_EVAL_HOOKS:-1}
+    ports: ["8081:8081"]
+    depends_on: [postgres, redis]
+
+  worker:
+    build: .
+    command: ["python3", "-m", "uvicorn", "services.worker.main:app", "--host", "0.0.0.0", "--port", "8082"]
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+    ports: ["8082:8082"]
+    depends_on: [postgres, redis]
+
+  agent:
+    build: .
+    command: ["python3", "-m", "uvicorn", "services.agent.main:app", "--host", "0.0.0.0", "--port", "8083"]
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+      GATEWAY_URL: http://gateway:8080
+      CONTROL_URL: http://control:8081
+      AGENT_API_KEY: ${AGENT_API_KEY}
+    ports: ["8083:8083"]
+    depends_on: [gateway, control]
+
+volumes:
+  pgdata:

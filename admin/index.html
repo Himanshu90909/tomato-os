@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tomato AI Platform · Control Plane</title>
+<style>
+  :root{--bg:#0b0c0e;--panel:#131519;--panel2:#191c21;--line:#252a31;--ink:#e8eaed;--muted:#8b939e;
+        --tomato:#e2453a;--green:#3ddc97;--amber:#f2b544;--blue:#5b9dff;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:18px 26px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(11,12,14,.92);backdrop-filter:blur(8px);z-index:5}
+  h1{font-size:16px;margin:0;letter-spacing:.2px;font-weight:650}
+  h1 span{color:var(--tomato)}
+  .sub{color:var(--muted);font-size:12px}
+  .spacer{flex:1}
+  select,button,input,textarea{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+  button{cursor:pointer;transition:.15s}
+  button:hover{border-color:#3a414b}
+  button.primary{background:var(--tomato);border-color:var(--tomato);color:#fff;font-weight:600}
+  button.primary:hover{filter:brightness(1.08)}
+  main{padding:22px 26px 60px;max-width:1400px;margin:0 auto}
+  .grid{display:grid;gap:14px}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 12px;font-weight:600}
+  .kpi .v{font-size:26px;font-weight:680;letter-spacing:-.5px}
+  .kpi .l{color:var(--muted);font-size:12px;margin-top:2px}
+  .cols{grid-template-columns:1.15fr .85fr;margin-top:14px}
+  @media(max-width:960px){.cols{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:7px 8px;border-bottom:1px solid #1b1f25;vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  .mono{font-family:var(--mono);font-size:12px}
+  .badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--muted)}
+  .badge.ok{color:var(--green);border-color:#1f4a38;background:#0e2119}
+  .badge.warn{color:var(--amber);border-color:#4a3a1c;background:#211a0e}
+  .badge.err{color:var(--tomato);border-color:#4a2320;background:#210f0e}
+  .badge.info{color:var(--blue);border-color:#1e3454;background:#0e1723}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .muted{color:var(--muted)}
+  .bar{height:6px;background:#1e2229;border-radius:4px;overflow:hidden;margin-top:6px}
+  .bar > i{display:block;height:100%;background:var(--tomato)}
+  .scroll{max-height:340px;overflow:auto}
+  .keybox{font-family:var(--mono);font-size:12px;background:#0e1014;border:1px dashed #3a414b;border-radius:8px;padding:8px;word-break:break-all;margin-top:8px}
+  dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(560px,92vw)}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+  .full{width:100%}
+  a{color:var(--blue);text-decoration:none}
+  .empty{color:var(--muted);font-size:13px;padding:10px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tomato <span>AI Platform</span></h1>
+  <div class="sub">control plane · gateway :8080 · agent :8083</div>
+  <div class="spacer"></div>
+  <select id="window">
+    <option value="1">last 1h</option>
+    <option value="24" selected>last 24h</option>
+    <option value="168">last 7d</option>
+  </select>
+  <button onclick="refreshAll()">Refresh</button>
+  <a id="agentlink" target="_blank"><button class="primary">Open refund agent</button></a>
+</header>
+<main>
+  <section class="grid kpis" id="kpis"></section>
+
+  <section class="grid cols">
+    <div class="card">
+      <h2>Spend by team</h2>
+      <div class="scroll"><table id="byteam"></table></div>
+    </div>
+    <div class="card">
+      <h2>Provider health</h2>
+      <table id="providers"></table>
+    </div>
+  </section>
+
+  <section class="grid cols">
+    <div class="card">
+      <h2>Recent traces <span class="muted" id="tracecount"></span></h2>
+      <div class="row" style="margin-bottom:8px">
+        <select id="teamfilter"><option value="">all teams</option></select>
+        <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="errorsonly"> errors only</label>
+      </div>
+      <div class="scroll" style="max-height:420px"><table id="traces"></table></div>
+    </div>
+    <div class="card">
+      <h2>Teams &amp; keys</h2>
+      <div class="row" style="margin-bottom:10px">
+        <button class="primary" onclick="document.getElementById('dlg').showModal()">New team</button>
+        <button onclick="rotateKey()">Rotate key for selected</button>
+      </div>
+      <div class="scroll" style="max-height:300px"><table id="teams"></table></div>
+    </div>
+  </section>
+
+  <section class="grid cols">
+    <div class="card">
+      <h2>Prompt registry</h2>
+      <div class="scroll" style="max-height:360px"><table id="prompts"></table></div>
+    </div>
+    <div class="card">
+      <h2>Evals</h2>
+      <div class="row" style="margin-bottom:10px">
+        <button class="primary" onclick="runEval()">Run v1 vs v2 × 2 models</button>
+        <span class="muted" id="evalstatus"></span>
+      </div>
+      <div class="scroll" style="max-height:360px"><table id="evals"></table></div>
+    </div>
+  </section>
+
+  <section class="grid cols">
+    <div class="card">
+      <h2>Shadow traffic report</h2>
+      <div class="scroll" style="max-height:260px"><table id="shadow"></table></div>
+    </div>
+    <div class="card">
+      <h2>Semantic cache</h2>
+      <div class="scroll" style="max-height:260px"><table id="cachestats"></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2 style="margin:0 0 4px;font-size:16px">Create team</h2>
+  <div class="muted" style="font-size:12px">Budgets and limits are enforced on the gateway hot path.</div>
+  <label>Name</label><input id="t_name" class="full" value="New team">
+  <label>Requests per minute (per key)</label><input id="t_rpm" class="full" type="number" value="60">
+  <label>Monthly budget (INR)</label><input id="t_budget" class="full" type="number" value="5000">
+  <label>Monthly token budget</label><input id="t_tokens" class="full" type="number" value="5000000">
+  <label>Routing policy</label>
+  <select id="t_policy" class="full"><option>cheapest</option><option>fastest</option><option>best_quality</option></select>
+  <label>Blocked topics (comma separated keywords)</label><input id="t_blocked" class="full" placeholder="how to make a bomb, suicide method">
+  <div class="row" style="margin-top:16px;justify-content:flex-end">
+    <button onclick="document.getElementById('dlg').close()">Cancel</button>
+    <button class="primary" onclick="createTeam()">Create</button>
+  </div>
+  <div id="dlgout"></div>
+</dialog>
+
+<script>
+const C = location.origin;
+document.getElementById('agentlink').href = location.protocol + '//' + location.hostname + ':8083/';
+const $ = s => document.querySelector(s);
+const money = n => '₹' + Number(n||0).toFixed(n>=1?2:4);
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let TEAMS = [];
+
+async function api(path, opts){ const r = await fetch(C+path, opts); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+
+async function loadSummary(){
+  const h = $('#window').value;
+  const s = await api(`/api/metrics/summary?hours=${h}`);
+  const kpi = (v,l,extra='') => `<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div>${extra}</div>`;
+  $('#kpis').innerHTML =
+    kpi(s.requests,'requests') +
+    kpi(s.latency_ms.p50+' ms','p50 latency') +
+    kpi(s.latency_ms.p95+' ms','p95 latency') +
+    kpi((s.error_rate*100).toFixed(1)+'%','error rate') +
+    kpi(money(s.spend_inr),'spend') +
+    kpi((s.cache_hit_rate*100).toFixed(1)+'%','cache hit rate') +
+    kpi(s.fallbacks,'fallback requests');
+  const max = Math.max(1,...s.by_team.map(t=>t.spend_inr));
+  $('#byteam').innerHTML = `<tr><th>team</th><th>requests</th><th>tokens</th><th>p95</th><th>spend</th></tr>` +
+    (s.by_team.length?s.by_team.map(t=>`<tr><td>${esc(t.team)}</td><td>${t.requests}</td><td>${t.tokens}</td>
+      <td>${t.p95} ms</td><td>${money(t.spend_inr)}<div class="bar"><i style="width:${(t.spend_inr/max*100).toFixed(0)}%"></i></div></td></tr>`).join('')
+      : `<tr><td class="empty">No traffic in this window yet.</td></tr>`);
+}
+
+async function loadProviders(){
+  const d = await api('/api/providers');
+  const rows = d.providers.filter(p=>p.name!=='_unconfigured').map(p=>{
+    const st = p.breaker.state;
+    const cls = st==='closed'?'ok':st==='half_open'?'warn':'err';
+    return `<tr><td><b>${esc(p.name)}</b><div class="muted mono">${p.models.length} models</div></td>
+      <td><span class="badge ${cls}">${st}</span>${p.breaker.failures?`<div class="muted mono">${p.breaker.failures} fails</div>`:''}</td>
+      <td class="mono">${p.latency_ewma_ms||'–'} ms</td></tr>`;
+  }).join('');
+  const missing = (d.providers.find(p=>p.name==='_unconfigured')||{}).missing||[];
+  $('#providers').innerHTML = `<tr><th>provider</th><th>breaker</th><th>EWMA</th></tr>`+rows+
+    (missing.length?`<tr><td colspan="3" class="muted" style="font-size:12px">not configured (no key): ${missing.join(', ')}</td></tr>`:'');
+}
+
+async function loadTeams(){
+  const d = await api('/api/teams'); TEAMS = d.teams;
+  $('#teams').innerHTML = `<tr><th>team</th><th>policy</th><th>rpm</th><th>budget</th><th>keys</th></tr>` +
+    d.teams.map(t=>`<tr><td>${esc(t.name)}<div class="muted mono">${esc(t.slug)}</div></td>
+      <td><span class="badge info">${esc(t.routing_policy)}</span></td><td>${t.rpm}</td>
+      <td>${money(t.budget_inr)}</td><td>${t.key_count}</td></tr>`).join('');
+  $('#teamfilter').innerHTML = '<option value="">all teams</option>' +
+    d.teams.map(t=>`<option value="${esc(t.slug)}">${esc(t.slug)}</option>`).join('');
+}
+
+async function loadTraces(){
+  const team = $('#teamfilter').value, errs = $('#errorsonly').checked;
+  const d = await api(`/api/traces?limit=60${team?'&team='+encodeURIComponent(team):''}${errs?'&errors_only=true':''}`);
+  $('#tracecount').textContent = `(${d.traces.length})`;
+  $('#traces').innerHTML = `<tr><th>time</th><th>team</th><th>route</th><th>model</th><th>lat</th><th>tok</th><th>cost</th><th>flags</th></tr>` +
+    (d.traces.length? d.traces.map(t=>{
+      const flags = [
+        t.cache_hit?'<span class="badge ok">cache</span>':'',
+        t.fallback_count>0?`<span class="badge warn">fallback ${t.fallback_count}</span>`:'',
+        t.status_code>=400?`<span class="badge err">${t.status_code} ${esc(t.error_code||'')}</span>`:'',
+        t.guardrail&&Object.keys(t.guardrail).length?'<span class="badge info">guard</span>':'',
+        t.stream?'<span class="badge">sse</span>':'',
+        t.tool_calls>0?`<span class="badge info">tools ${t.tool_calls}</span>`:''
+      ].join(' ');
+      return `<tr><td class="mono">${new Date(t.ts).toLocaleTimeString()}</td><td>${esc(t.team_slug||'–')}</td>
+        <td class="muted">${esc(t.route_policy||'–')}</td><td class="mono">${esc(t.model_used||t.model_requested||'–')}</td>
+        <td class="mono">${t.latency_ms} ms${t.ttft_ms?`<div class="muted">ttft ${t.ttft_ms}</div>`:''}</td>
+        <td class="mono">${t.total_tokens}</td><td class="mono">${money(t.cost_inr)}</td><td>${flags}</td></tr>`;
+    }).join('') : `<tr><td class="empty">No traces yet. Send a request through the gateway.</td></tr>`);
+}
+
+async function loadPrompts(){
+  const d = await api('/api/prompts');
+  let html = `<tr><th>prompt</th><th>versions</th><th>active</th><th></th></tr>`;
+  for(const p of d.prompts){
+    const vs = await api(`/api/prompts/${p.slug}/versions`);
+    html += `<tr><td><b>${esc(p.slug)}</b></td><td>${vs.versions.map(v=>
+      `<div class="mono">v${v.version} <span class="badge ${v.status==='active'?'ok':'warn'}">${v.status}</span>
+        ${v.status!=='active'?`<button style="padding:2px 6px;font-size:11px" onclick="promote('${p.id}','${v.id}')">promote</button>`:''}</div>`).join('')}</td>
+      <td>${p.active_version?`v${p.active_version}`:'–'}</td><td></td></tr>`;
+  }
+  $('#prompts').innerHTML = html;
+}
+
+async function promote(pid, vid){
+  await api(`/api/prompts/${pid}/promote/${vid}`, {method:'POST'});
+  loadPrompts();
+}
+
+async function loadEvals(){
+  const d = await api('/api/evals');
+  if(!d.runs.length){ $('#evals').innerHTML = `<tr><td class="empty">No eval runs yet.</td></tr>`; return; }
+  let html = `<tr><th>when</th><th>status</th><th>result</th></tr>`;
+  for(const r of d.runs.slice(0,8)){
+    const m = r.metrics||{};
+    const combos = (m.combos||[]).map(c=>`<div class="mono">${c.version} · ${c.model} → acc ${c.accuracy.toFixed(2)} · ${c.avg_latency_ms}ms · ${money(c.cost_inr)}</div>`).join('');
+    html += `<tr><td class="mono">${new Date(r.created_at).toLocaleTimeString()}</td>
+      <td><span class="badge ${r.status==='done'?'ok':r.status==='failed'?'err':'warn'}">${r.status}</span></td>
+      <td>${combos||'<span class="muted">–</span>'}${m.recommendation?`<div class="muted" style="font-size:12px">${esc(m.recommendation)}</div>`:''}</td></tr>`;
+  }
+  $('#evals').innerHTML = html;
+}
+
+async function runEval(){
+  $('#evalstatus').textContent = 'starting…';
+  const prompts = await api('/api/prompts');
+  const p = prompts.prompts.find(x=>x.slug==='refund-resolution') || prompts.prompts[0];
+  if(!p){ $('#evalstatus').textContent = 'no prompt'; return; }
+  const datasets = await api('/api/datasets');
+  const ds = datasets.datasets[0];
+  const versions = await api(`/api/prompts/${p.slug}/versions`);
+  const models = ['gemini-3.5-flash-lite','gemini-2.5-flash'];
+  await api('/api/evals', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({prompt_id:p.id, dataset_id:ds.id,
+      versions: versions.versions.slice(0,2).map(v=>v.id), models, scorer:'contains'})});
+  $('#evalstatus').textContent = 'queued…';
+  setTimeout(()=>{loadEvals(); $('#evalstatus').textContent='';}, 4000);
+  setTimeout(loadEvals, 12000);
+}
+
+async function loadShadow(){
+  const d = await api('/api/shadow/report');
+  $('#shadow').innerHTML = `<tr><th>pair</th><th>n</th><th>latency</th><th>cost</th><th>similarity</th></tr>` +
+    (d.report.length? d.report.map(r=>`<tr><td class="mono">${esc(r.pair)}</td><td>${r.n}</td>
+      <td class="mono">${r.primary_latency_ms} → ${r.shadow_latency_ms} ms</td>
+      <td class="mono">${money(r.primary_cost_inr)} → ${money(r.shadow_cost_inr)}</td>
+      <td>${(r.avg_similarity*100).toFixed(1)}%</td></tr>`).join('')
+      : `<tr><td class="empty">No shadow traffic. Set a shadow model on a team to compare candidates.</td></tr>`);
+}
+
+async function loadCache(){
+  const d = await api('/api/cache/stats');
+  $('#cachestats').innerHTML = `<tr><th>team</th><th>entries</th><th>hits</th></tr>` +
+    (d.cache.length? d.cache.map(c=>`<tr><td class="mono">${esc(c.team_id.slice(0,8))}</td><td>${c.entries}</td><td>${c.hits}</td></tr>`).join('')
+      : `<tr><td class="empty">Cache is empty.</td></tr>`);
+}
+
+async function createTeam(){
+  const name = $('#t_name').value;
+  const body = {name, rpm:+$('#t_rpm').value, budget_inr:+$('#t_budget').value,
+    token_budget_month:+$('#t_tokens').value, routing_policy:$('#t_policy').value,
+    blocked_topics: $('#t_blocked').value.split(',').map(s=>s.trim()).filter(Boolean)};
+  const d = await api('/api/teams', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  $('#dlgout').innerHTML = `<div class="keybox">${esc(d.api_key)}</div><div class="muted" style="font-size:12px;margin-top:6px">Copy it now, it is not stored in plaintext.</div>`;
+  loadTeams();
+}
+
+async function rotateKey(){
+  const slug = $('#teamfilter').value;
+  if(!slug){ alert('pick a team in the trace filter first'); return; }
+  const team = TEAMS.find(t=>t.slug===slug);
+  const d = await api(`/api/teams/${team.id}/keys`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+  alert('new key for '+slug+':\n'+d.api_key);
+}
+
+async function refreshAll(){
+  try{ await Promise.all([loadSummary(), loadProviders(), loadTeams()]); await Promise.all([loadTraces(), loadPrompts(), loadEvals(), loadShadow(), loadCache()]); }
+  catch(e){ console.error(e); }
+}
+$('#window').onchange = loadSummary;
+$('#teamfilter').onchange = loadTraces;
+$('#errorsonly').onchange = loadTraces;
+refreshAll();
+setInterval(()=>{loadSummary(); loadTraces();}, 10000);
+</script>
+</body>
+</html>
