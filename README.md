@@ -1,4 +1,8 @@
-# Tomato AI Platform (v1) — OpenAI-compatible LLM gateway + control plane
+# Tomato AI Platform (v1)
+
+Repo: https://github.com/Himanshu90909/tomato-os  
+Deployment guide: docs/DEPLOY.md (Firebase Hosting -> Cloud Run bundle)
+ — OpenAI-compatible LLM gateway + control plane
 
 Working, tested implementation of the "Tomato" brief: an internal AI platform 40 teams can ship on.
 Everything below is implemented and was run on real infrastructure (PostgreSQL 15, Redis 7, real LLM

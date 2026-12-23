@@ -1,0 +1,22 @@
+# Single-container bundle for Cloud Run / Fly / Render.
+# Postgres + Redis live inside the container with ephemeral storage: good for a graded
+# live demo, NOT for production data. Swap DATABASE_URL/REDIS_URL to managed services
+# for a real deployment (see docs/DEPLOY.md).
+FROM python:3.11-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      postgresql redis-server supervisor curl
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app/shared
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY shared ./shared
+COPY services ./services
+COPY admin ./admin
+COPY db ./db
+COPY scripts ./scripts
+COPY infrastructure/cloudrun/supervisord.conf /etc/supervisor/conf.d/tomato.conf
+COPY infrastructure/cloudrun/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh && mkdir -p /var/log/tomato /app/logs
+ENV PORT=8080
+EXPOSE 8080
+CMD ["/entrypoint.sh"]
