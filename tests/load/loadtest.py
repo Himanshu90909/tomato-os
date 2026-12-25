@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 PORT = 8090
 
 
@@ -35,7 +35,7 @@ def pct(values: list[float], p: float) -> float:
 
 async def boot(env: dict) -> subprocess.Popen:
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "services.gateway.main:app",
+        [sys.executable, "-m", "uvicorn", "main:app", "--app-dir", "services/gateway",
          "--host", "127.0.0.1", "--port", str(PORT), "--log-level", "error"],
         cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True)
@@ -92,7 +92,7 @@ async def one(client: httpx.AsyncClient, key: str, i: int, stream: bool) -> dict
 async def run(args) -> dict:
     env = dict(os.environ)
     env.update({
-        "PYTHONPATH": str(ROOT / "shared"),
+        "PYTHONPATH": str(ROOT / "packages" / "shared"),
         "TOMATO_MOCK_PROVIDER": "1",
         "TOMATO_MOCK_INSTANT": "1",
         "GATEWAY_PORT": str(PORT),

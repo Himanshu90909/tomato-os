@@ -18,6 +18,7 @@ import re
 from contextlib import asynccontextmanager
 from typing import Any
 
+import asyncpg
 from fastapi import FastAPI
 
 from tomato import cache, db, providers, redisx
@@ -29,7 +30,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("tomato.worker")
 
-STATS = {"traces": 0, "trace_errors": 0, "shadow": 0, "evals": 0, "eval_rows": 0, "purged": 0}
+STATS = {"traces": 0, "trace_errors": 0, "trace_dead": 0, "shadow": 0, "evals": 0, "eval_rows": 0, "purged": 0}
 CONSUMER = f"worker-{os.getpid()}"
 _stop = asyncio.Event()
 
@@ -44,68 +45,124 @@ async def ensure_group(stream: str, group: str) -> None:
             log.warning("group create %s: %s", stream, exc)
 
 
+MAX_DELIVERIES = int(os.getenv("TRACE_MAX_DELIVERIES", "5"))
+DEAD_STREAM = os.getenv("TRACE_DEAD_STREAM", "tomato:traces:dead")
+RECLAIM_IDLE_MS = int(os.getenv("TRACE_RECLAIM_IDLE_MS", "30000"))
+
+
+class PermanentTraceError(Exception):
+    """The event can never succeed (malformed JSON, missing team...). Dead-letter immediately."""
+
+
+async def _dead_letter(rc, entry_id: str, fields: dict, reason: str) -> None:
+    """Keep the evidence (the raw event + why it failed) instead of dropping it, then ack the original."""
+    await rc.xadd(DEAD_STREAM, {"orig_id": entry_id, "reason": reason[:500], "trace": fields.get("trace", "")},
+                  maxlen=10_000, approximate=True)
+    await rc.xack(settings.trace_stream, settings.trace_group, entry_id)
+    STATS["trace_dead"] += 1
+
+
+async def _handle_entry(rc, entry_id: str, fields: dict, deliveries: int) -> None:
+    """At-least-once delivery: ACK only after the DB commit. persist_trace is idempotent (request_id key)."""
+    try:
+        raw = fields.get("trace")
+        if not raw:
+            raise PermanentTraceError("empty event")
+        try:
+            event = json.loads(raw)
+        except ValueError as exc:
+            raise PermanentTraceError(f"malformed json: {exc}") from None
+        await persist_trace(event)
+        await rc.xack(settings.trace_stream, settings.trace_group, entry_id)
+        STATS["traces"] += 1
+    except PermanentTraceError as exc:
+        STATS["trace_errors"] += 1
+        await _dead_letter(rc, entry_id, fields, str(exc))
+    except asyncpg.ForeignKeyViolationError as exc:   # team deleted since the request: retrying cannot help
+        STATS["trace_errors"] += 1
+        await _dead_letter(rc, entry_id, fields, f"unknown team: {exc.constraint_name}")
+    except Exception as exc:                          # transient (db down, deadlock...): leave un-acked => redelivered
+        STATS["trace_errors"] += 1
+        log.warning("persist trace failed (delivery %d/%d): %s", deliveries, MAX_DELIVERIES, exc)
+        if deliveries >= MAX_DELIVERIES:
+            await _dead_letter(rc, entry_id, fields, f"gave up after {deliveries} deliveries: {exc}")
+
+
+async def _reclaim_stale(rc) -> None:
+    """Pick up entries another (crashed) consumer read but never acked, and our own un-acked retries."""
+    try:
+        pending = await rc.xpending_range(settings.trace_stream, settings.trace_group, "-", "+", 100)
+    except Exception:
+        return
+    stale = [p for p in pending if p["time_since_delivered"] >= RECLAIM_IDLE_MS]
+    if not stale:
+        return
+    claimed = await rc.xclaim(settings.trace_stream, settings.trace_group, CONSUMER, RECLAIM_IDLE_MS,
+                              [p["message_id"] for p in stale])
+    counts = {p["message_id"]: p["times_delivered"] for p in stale}
+    for entry_id, fields in claimed:
+        await _handle_entry(rc, entry_id, fields, counts.get(entry_id, 1) + 1)
+
+
 async def trace_loop() -> None:
     rc = redisx.blocking_client()
     await ensure_group(settings.trace_stream, settings.trace_group)
+    last_reclaim = 0.0
     while not _stop.is_set():
         try:
+            if time.monotonic() - last_reclaim > 5:
+                last_reclaim = time.monotonic()
+                await _reclaim_stale(rc)
             resp = await rc.xreadgroup(settings.trace_group, CONSUMER,
                                        {settings.trace_stream: ">"}, count=200, block=1000)
         except Exception as exc:
             log.warning("xreadgroup: %s", exc)
             await asyncio.sleep(1)
             continue
-        if not resp:
-            continue
-        for _stream, entries in resp:
+        for _stream, entries in resp or []:
             for entry_id, fields in entries:
-                raw = fields.get("trace")
-                try:
-                    if raw:
-                        await persist_trace(json.loads(raw))
-                        STATS["traces"] += 1
-                except Exception as exc:
-                    STATS["trace_errors"] += 1
-                    log.warning("persist trace failed: %s", exc)
-                finally:
-                    try:
-                        await rc.xack(settings.trace_stream, settings.trace_group, entry_id)
-                    except Exception:
-                        pass
+                await _handle_entry(rc, entry_id, fields, 1)
 
 
 async def persist_trace(t: dict[str, Any]) -> None:
-    inserted = await db.fetchval(
-        """INSERT INTO traces (request_id, ts, team_id, team_slug, key_id, model_requested, model_used,
-               provider, route_policy, status_code, error_code, latency_ms, ttft_ms, prompt_tokens,
-               completion_tokens, total_tokens, cost_inr, cache_hit, fallback_count, fallback_from,
-               attempts, guardrail, stream, tool_calls)
-           VALUES ($1, to_timestamp($2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                   $16, $17, $18, $19, $20, $21, $22, $23, $24)
-           ON CONFLICT (request_id) DO NOTHING
-           RETURNING id""",
-        t.get("request_id"), float(t.get("ts") or time.time()), t.get("team_id"), t.get("team_slug"),
-        t.get("key_id"), t.get("model_requested"), t.get("model_used"), t.get("provider"),
-        t.get("route_policy"), int(t.get("status_code") or 0), t.get("error_code"),
-        int(t.get("latency_ms") or 0), t.get("ttft_ms"), int(t.get("prompt_tokens") or 0),
-        int(t.get("completion_tokens") or 0), int(t.get("total_tokens") or 0),
-        float(t.get("cost_inr") or 0), bool(t.get("cache_hit")), int(t.get("fallback_count") or 0),
-        t.get("fallback_from"), t.get("attempts") or [], t.get("guardrail") or {},
-        bool(t.get("stream")), int(t.get("tool_calls") or 0),
-    )
-    if not inserted or not t.get("team_id"):
-        return
-    await db.execute(
-        """INSERT INTO usage_daily (team_id, day, requests, prompt_tokens, completion_tokens, cost_inr)
-           VALUES ($1, (to_timestamp($2))::date, 1, $3, $4, $5)
-           ON CONFLICT (team_id, day) DO UPDATE SET
-             requests = usage_daily.requests + 1,
-             prompt_tokens = usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
-             completion_tokens = usage_daily.completion_tokens + EXCLUDED.completion_tokens,
-             cost_inr = usage_daily.cost_inr + EXCLUDED.cost_inr""",
-        t["team_id"], float(t.get("ts") or time.time()), int(t.get("prompt_tokens") or 0),
-        int(t.get("completion_tokens") or 0), float(t.get("cost_inr") or 0),
-    )
+    """Insert the trace and roll up usage in ONE transaction.
+
+    Before: two separate statements. If the rollup failed after the trace committed, the redelivered event
+    hit ON CONFLICT DO NOTHING and the rollup was skipped forever (usage permanently under-counted).
+    """
+    async with db.pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchval(
+                """INSERT INTO traces (request_id, ts, team_id, team_slug, key_id, model_requested, model_used,
+                       provider, route_policy, status_code, error_code, latency_ms, ttft_ms, prompt_tokens,
+                       completion_tokens, total_tokens, cost_inr, cache_hit, fallback_count, fallback_from,
+                       attempts, guardrail, stream, tool_calls)
+                   VALUES ($1, to_timestamp($2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                           $16, $17, $18, $19, $20, $21, $22, $23, $24)
+                   ON CONFLICT (request_id) DO NOTHING
+                   RETURNING id""",
+                t.get("request_id"), float(t.get("ts") or time.time()), t.get("team_id"), t.get("team_slug"),
+                t.get("key_id"), t.get("model_requested"), t.get("model_used"), t.get("provider"),
+                t.get("route_policy"), int(t.get("status_code") or 0), t.get("error_code"),
+                int(t.get("latency_ms") or 0), t.get("ttft_ms"), int(t.get("prompt_tokens") or 0),
+                int(t.get("completion_tokens") or 0), int(t.get("total_tokens") or 0),
+                float(t.get("cost_inr") or 0), bool(t.get("cache_hit")), int(t.get("fallback_count") or 0),
+                t.get("fallback_from"), t.get("attempts") or [], t.get("guardrail") or {},
+                bool(t.get("stream")), int(t.get("tool_calls") or 0),
+            )
+            if not inserted or not t.get("team_id"):
+                return
+            await conn.execute(
+                """INSERT INTO usage_daily (team_id, day, requests, prompt_tokens, completion_tokens, cost_inr)
+                   VALUES ($1, (to_timestamp($2))::date, 1, $3, $4, $5)
+                   ON CONFLICT (team_id, day) DO UPDATE SET
+                     requests = usage_daily.requests + 1,
+                     prompt_tokens = usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
+                     completion_tokens = usage_daily.completion_tokens + EXCLUDED.completion_tokens,
+                     cost_inr = usage_daily.cost_inr + EXCLUDED.cost_inr""",
+                t["team_id"], float(t.get("ts") or time.time()), int(t.get("prompt_tokens") or 0),
+                int(t.get("completion_tokens") or 0), float(t.get("cost_inr") or 0),
+            )
 
 
 # --------------------------------------------------------------------------- shadow consumer

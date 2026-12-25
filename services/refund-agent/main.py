@@ -25,7 +25,7 @@ from tomato import db
 from tomato.config import settings
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-UI = ROOT / "admin" / "agent.html"
+UI = ROOT / "apps" / "docs" / "legacy-console" / "agent.html"
 CONTROL_URL = settings.control_url
 GATEWAY_URL = settings.gateway_url
 PROMPT_SLUG = os.getenv("AGENT_PROMPT_SLUG", "refund-agent")

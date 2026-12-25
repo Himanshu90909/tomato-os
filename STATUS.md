@@ -1,42 +1,48 @@
 # Status vs. the TOMATO OS brief
 
-Honest per-requirement table. "Working" means implemented and exercised on real Postgres/Redis/providers
-in this sandbox. Nothing here is marked working because code merely exists.
+Honest, per-requirement. "Verified" means exercised against real PostgreSQL 16 (+pgvector 0.6.2) and a real
+Redis in the authoring sandbox, with the test or measurement named. Nothing is marked done because code exists.
 
-## Milestones
+## Milestone 1: repository, database, authentication, service health  (this commit)
 
-| Milestone | Status |
-|---|---|
-| M1 Repo structure, Docker, database, auth, health | **partial** — database, auth, health, schema and `docker-compose.yml` exist; the brief's exact monorepo layout (`apps/web`, `packages/*`) is not adopted yet, and Docker could not be executed here (no Docker daemon) |
-| M2 OpenAI-compatible gateway, two providers, streaming, tools, keys | **done for the contract**; second provider is a real vendor but its free tier is throttled |
-| M3 Routing, fallback, retries, breaker, chaos | **done**, covered by tests |
-| M4 Budgets, rate limits, usage accounting | **done**, covered by tests |
-| M5 Semantic cache + guardrails | **done** (cache on `double precision[]` + numpy, not pgvector yet) |
-| M6 Prompt registry + eval runner | **done**; real run produced v1 0.833 vs v2 1.000 |
-| M7 Async traces + observability | **done** (pipeline, metrics API, console page) |
-| M8 Enterprise web console (18 pages, Next.js/React/TS/Tailwind/shadcn/Recharts) | **not done** — current console is a single server-rendered HTML page hitting the same APIs |
-| M9 Refund agent, load tests, docs, deployment | agent + load tests + docs **done**; public deployment **blocked** (needs hosting credentials) |
-
-## Stack deltas against the brief
-
-| Brief asks | Reality now | Plan |
+| Item | State | Evidence |
 |---|---|---|
-| Next.js + React + TS + Tailwind + shadcn + Recharts console | vanilla HTML/JS console, dark UI, real APIs | build `apps/web` against the existing control API (all endpoints already exist) |
-| SQLAlchemy + Alembic | asyncpg + `db/schema.sql` | introduce models + Alembic baseline; schema is already migration-shaped |
-| pgvector | `double precision[]` + numpy cosine | `db/pgvector.sql` prepared; swap when the extension is available |
-| OpenTelemetry | structured logs + `traces` table + `request_id` propagation | add OTel SDK + OTLP exporter around the existing trace model |
-| Playwright | pytest + httpx | add Playwright against the console |
-| Five services incl. separate trace/eval workers | gateway, control, worker (trace+eval+shadow), agent | split worker into trace-worker and eval-worker |
-| MCP server, A/B routing | shadow traffic + comparison report done; MCP and A/B not built | next bonus block |
-| Public repo + live URL | not published: sandbox GitHub tokens are invalid, no hosting credentials | needs owner OAuth for GitHub and a hosting target |
+| Monorepo layout (`apps/ services/ packages/ infrastructure/ tests/`) | done | all 4 services boot via `scripts/dev.sh` and answer `/healthz` |
+| SQLAlchemy models = single source of truth | done | `alembic check` reports **no drift** (enforced by `test_models_match_migrations`) |
+| Alembic migrations 0001 (v1 baseline) → 0003 | done | verified: upgrade on a v1 DB **with data** (teams adopted into a default org), fresh DB, downgrade→upgrade round trip |
+| pgvector extension + HNSW cosine index (`semantic_cache_v2`) | schema done | table/index created by migration; **cache code still uses the v1 table**, switching it is Milestone 5 |
+| Organizations, users, memberships, sessions | done | 30 tests in `tests/integration/test_iam.py` |
+| RBAC: org roles (owner>admin>member>viewer) + team roles (lead>developer>viewer) | done | full matrix test, role change & member removal apply to an existing session immediately |
+| Tenant isolation | done | cross-org access returns 404 on every team/key/member/provider/audit route; foreign users can't be attached to a team |
+| Scrypt password hashing, 5-strike lockout, no account enumeration | done | tests |
+| API keys: hashed at rest, revocable, **expiry** | done | raw key never stored/listed/audited (tests) |
+| Revocation latency at the gateway | done, **measured** | live multi-process: revoked key rejected in **0.26 to 0.51 s** (budget `TOMATO_AUTH_EPOCH_POLL_S=0.5`) |
+| Provider credential encryption (Fernet, rotation via MultiFernet, prod refuses dev key) | done | plaintext **and ciphertext** never returned by any API (a mutation test caught a ciphertext leak the first version of the test missed) |
+| Append-only audit log (DB trigger blocks UPDATE/DELETE) incl. denied attempts; secrets/PII scrubbed | done | tests |
+| Legacy v1 `/api/*` was **unauthenticated**; now default-deny (session admin/owner or `ADMIN_TOKEN`) | fixed | 10 endpoints asserted 401 |
+| Spec hooks `POST /api/eval/team`, `GET /api/eval/providers` | still working, still public by design (env-gated) | test |
+| Trace worker: ack-on-success, bounded retries, dead-letter stream, crashed-consumer reclaim, atomic trace+usage | fixed (pre-existing defects) | 7 tests; two were mutation-checked against the old behaviour |
+| Provider credentials are **stored** but the gateway does not **use** them yet (still platform env keys) | **not done** | wiring per-org credentials into provider adapters is Milestone 2 |
+| Docker | **UNVERIFIED** | `docker-compose.yml` and both Dockerfiles were updated (migrate job, pgvector image) but **there is no Docker daemon in the authoring sandbox, so none of it has been built or run**. The compose YAML parses; that is all that was checked |
 
-## Acceptance criteria not yet met
+Test totals: **75 passing** (38 v1 + 30 IAM + 7 pipeline), all on real Postgres/Redis, no storage fakes.
 
-1. Public GitHub repository (needs owner GitHub OAuth approval).
-2. Live deployment URL (needs a hosting account: Cloud Run/Render/Fly; multi-service needs a managed
-   Postgres + Redis or a single-container bundle).
-3. Chaos test guaranteed to succeed (needs one dependable second provider key).
-4. Next.js console with the 18 named pages.
-5. Playwright suite, OTel export, pgvector, Alembic.
+Defects found and fixed while doing M1 (kept here because they were real):
+1. v1 control-plane GET/POST endpoints had no authentication at all.
+2. Trace worker acked events in a `finally`, so any transient DB error **silently lost traces**.
+3. Trace insert and usage roll-up were not transactional: a failed roll-up was never retried (usage under-counted).
+4. Gateway key cache ignored the invalidation epoch and never evicted negatives: revoked keys kept working (the
+   first version of my own tests cleared the cache manually and so hid this; they no longer do).
 
-Everything else in the acceptance list is implemented and verified locally.
+## Remaining milestones (not started unless stated)
+
+| Milestone | State |
+|---|---|
+| M2 gateway contract, two real providers, streaming, tools, per-org credentials | gateway contract exists from v1 and passes tests; second *reliable* provider + per-org credentials pending. Only `GEMINI_API_KEY` is configured in this sandbox, there is no `OPENAI_API_KEY`, so the "OpenAI" provider cannot be verified live |
+| M3 routing / fallback / breakers / chaos | implemented in v1, tested with mock providers; live two-provider chaos not yet shown |
+| M4 budgets, rate limits, accounting | implemented in v1, tested; daily budget columns added in 0002 but not enforced yet |
+| M5 semantic cache (pgvector) + guardrails | guardrails done in v1; cache migration to pgvector pending |
+| M6 prompt registry + eval runner | implemented in v1 (real run: v1 0.833 vs v2 1.000) |
+| M7 async traces + observability | pipeline hardened in M1; OpenTelemetry not started |
+| M8 Next.js console (18 pages) | **not started** (current console is the legacy single HTML page) |
+| M9 refund agent, load tests, docs, deployment | agent + load test exist from v1; **no public deployment, no live URL yet** |

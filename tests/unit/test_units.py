@@ -121,10 +121,10 @@ def test_local_embedding_separates_unrelated_text():
 
 # ------------------------------------------------------------------ eval scoring (worker)
 def _worker_module():
-    """Load services/worker/main.py under a private name (its module name 'main' collides)."""
+    """Load services/trace-worker/main.py under a private name (its module name 'main' collides)."""
     import importlib.util
     from pathlib import Path
-    path = Path(__file__).resolve().parent.parent / "services" / "worker" / "main.py"
+    path = Path(__file__).resolve().parents[2] / "services" / "trace-worker" / "main.py"
     spec = importlib.util.spec_from_file_location("tomato_worker_main", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

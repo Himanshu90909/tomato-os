@@ -24,7 +24,7 @@ from tomato.config import PROVIDER_CATALOG, settings
 from tomato.security import hash_key, new_api_key
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
-ADMIN_DIR = Path(__file__).resolve().parent.parent.parent / "admin"
+ADMIN_DIR = Path(__file__).resolve().parent.parent.parent / "apps" / "docs" / "legacy-console"
 
 
 @asynccontextmanager
@@ -35,7 +35,38 @@ async def lifespan(app: FastAPI):
     await redisx.close()
 
 
-app = FastAPI(title="Tomato Control Plane", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Tomato Control Plane", version="2.0.0", lifespan=lifespan)
+
+from iam_routes import router as iam_router  # noqa: E402  (same directory; run with --app-dir)
+from tomato.iam import sessions as _sessions  # noqa: E402
+
+app.include_router(iam_router)
+
+# Routes that are intentionally reachable without a session:
+#   health, the spec-mandated evaluation hooks (only live when TOMATO_EVAL_HOOKS=1),
+#   the v2 auth endpoints (they ARE the authentication), static console assets.
+_PUBLIC_PREFIXES = ("/healthz", "/api/eval/", "/api/v2/auth/", "/docs", "/openapi.json")
+
+
+@app.middleware("http")
+async def require_auth_for_legacy_api(request: Request, call_next):
+    """Default-deny for the legacy /api/* surface (v1 shipped these unauthenticated).
+
+    Accepts a valid console session (admin or owner role) or the ADMIN_TOKEN header/query used by scripts.
+    /api/v2/* routes enforce their own, finer-grained RBAC through dependencies.
+    """
+    path = request.url.path
+    if (not path.startswith("/api/")) or path.startswith("/api/v2/") or any(path.startswith(x) for x in _PUBLIC_PREFIXES):
+        return await call_next(request)
+    if ADMIN_TOKEN and (request.headers.get("x-admin-token") == ADMIN_TOKEN):
+        return await call_next(request)
+    auth = request.headers.get("authorization", "")
+    principal = await _sessions.resolve(auth[7:].strip() if auth.lower().startswith("bearer ") else None)
+    if principal and principal.org_role in ("owner", "admin"):
+        return await call_next(request)
+    status = 403 if principal else 401
+    return JSONResponse({"detail": "forbidden" if principal else "authentication required"}, status_code=status,
+                        headers={} if principal else {"WWW-Authenticate": "Bearer"})
 
 
 def require_admin(token: str | None) -> None:

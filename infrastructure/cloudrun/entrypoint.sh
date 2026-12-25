@@ -13,6 +13,7 @@ su postgres -c "psql -c \"CREATE ROLE tomato LOGIN PASSWORD 'tomato' SUPERUSER\"
 su postgres -c "createdb -O tomato tomato" 2>/dev/null || true
 export DATABASE_URL=${DATABASE_URL:-postgresql://tomato:tomato@127.0.0.1:5432/tomato}
 export REDIS_URL=${REDIS_URL:-redis://127.0.0.1:6379/0}
-PGPASSWORD=tomato psql -h 127.0.0.1 -U tomato -d tomato -q -f db/schema.sql
+# schema is owned by Alembic (never raw SQL): fresh and upgraded databases follow the same path
+alembic upgrade head
 python3 scripts/seed.py || true
 exec supervisord -c /etc/supervisor/conf.d/tomato.conf

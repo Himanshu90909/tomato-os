@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "shared"))
-sys.path.insert(0, str(ROOT / "services" / "gateway"))
+sys.path.insert(0, str(ROOT / "packages" / "shared"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 os.environ.setdefault("TOMATO_MOCK_PROVIDER", "1")
 
@@ -56,7 +56,8 @@ async def infra():
 @pytest.fixture
 async def app_env(monkeypatch):
     """Gateway app wired to two deterministic providers."""
-    import main as gateway_main
+    from service_loader import load_service
+    gateway_main = load_service("gateway")
 
     monkeypatch.setattr(type(settings), "providers", lambda self: [PROVIDER_A, PROVIDER_B])
     monkeypatch.setattr(settings, "chaos_affects_breaker", True, raising=False)

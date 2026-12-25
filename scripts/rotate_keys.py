@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "shared"))
+sys.path.insert(0, str(ROOT / "packages" / "shared"))
 
 from tomato import db, redisx  # noqa: E402
 from tomato.security import new_api_key  # noqa: E402

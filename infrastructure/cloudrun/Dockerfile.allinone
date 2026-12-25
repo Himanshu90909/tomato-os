@@ -3,17 +3,22 @@
 # live demo, NOT for production data. Swap DATABASE_URL/REDIS_URL to managed services
 # for a real deployment (see docs/DEPLOY.md).
 FROM python:3.11-slim
+# postgresql-NN-pgvector comes from Debian's own repo on bookworm+/trixie (needed by migration 0002).
+# NOTE: this image was written but NOT built in the authoring sandbox (no Docker daemon there).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      postgresql redis-server supervisor curl
+      postgresql postgresql-contrib redis-server supervisor curl \
+ && (apt-get install -y --no-install-recommends postgresql-*-pgvector || \
+     (echo "pgvector package unavailable in this base image" >&2; exit 1))
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app/shared
+ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app/packages/shared
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY shared ./shared
+COPY packages/shared ./packages/shared
 COPY services ./services
-COPY admin ./admin
-COPY db ./db
+COPY apps/docs ./apps/docs
+COPY infrastructure/postgres ./infrastructure/postgres
 COPY scripts ./scripts
+COPY alembic.ini ./alembic.ini
 COPY infrastructure/cloudrun/supervisord.conf /etc/supervisor/conf.d/tomato.conf
 COPY infrastructure/cloudrun/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /var/log/tomato /app/logs

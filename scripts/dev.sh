@@ -4,26 +4,26 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 mkdir -p .run logs
-export PYTHONPATH="$ROOT/shared"
+export PYTHONPATH="$ROOT/packages/shared"
 export TOMATO_EVAL_HOOKS="${TOMATO_EVAL_HOOKS:-1}"
 
 svc_app() {
   case "$1" in
-    gateway) echo "services.gateway.main:app 8080" ;;
-    control) echo "services.control.main:app 8081" ;;
-    worker)  echo "services.worker.main:app 8082" ;;
-    agent)   echo "services.agent.main:app 8083" ;;
+    gateway) echo "services/gateway 8080" ;;
+    control) echo "services/control-plane 8081" ;;
+    worker)  echo "services/trace-worker 8082" ;;
+    agent)   echo "services/refund-agent 8083" ;;
   esac
 }
 ALL="gateway control worker agent"
 
 start_one() {
   local name=$1 pidfile=".run/$1.pid"
-  read -r app port <<< "$(svc_app "$name")"
+  read -r appdir port <<< "$(svc_app "$name")"
   if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
     echo "$name already running (pid $(cat "$pidfile"))"; return
   fi
-  setsid nohup python3 -m uvicorn "$app" --host 127.0.0.1 --port "$port" \
+  setsid nohup python3 -m uvicorn main:app --app-dir "$appdir" --host 127.0.0.1 --port "$port" \
     --log-level warning > "logs/$name.log" 2>&1 < /dev/null &
   echo $! > "$pidfile"
   echo "started $name on $port (pid $!)"
