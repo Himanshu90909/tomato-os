@@ -1,0 +1,30 @@
+# Render blueprint for Tomato OS (single container: edge + gateway + control + worker + agent,
+# with Postgres and Redis inside the container).
+#
+#   Render dashboard -> New -> Blueprint -> pick this repo/branch.
+#
+# Free plan: 512 MB RAM, spins down after inactivity (first request after that is slow
+# because the container re-initialises Postgres and re-runs migrations).
+services:
+  - type: web
+    name: tomato-os
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: deploy-render
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: TOMATO_LITE
+        value: "1"
+      - key: TOMATO_EVAL_HOOKS
+        value: "1"
+      - key: PORT
+        value: "10000"
+      # Add real provider keys to route beyond the free pollinations provider:
+      # - key: GEMINI_API_KEY
+      #   sync: false
+      # - key: GROQ_API_KEY
+      #   sync: false

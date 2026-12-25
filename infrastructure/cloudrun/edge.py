@@ -55,3 +55,9 @@ async def proxy(path: str, request: Request):
     await upstream.aclose()
     await client.aclose()
     return Response(payload, status_code=upstream.status_code, headers=passthrough)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8080")), log_level="warning")
