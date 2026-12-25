@@ -3,7 +3,19 @@
 Honest, per-requirement. "Verified" means exercised against real PostgreSQL 16 (+pgvector 0.6.2) and a real
 Redis in the authoring sandbox, with the test or measurement named. Nothing is marked done because code exists.
 
-## Milestone 1: repository, database, authentication, service health  (this commit)
+## Milestone 2 (partial): second provider + per-org credentials  (latest commit)
+
+| Item | State | Evidence |
+|---|---|---|
+| Second reliable provider | done | Groq: `openai/gpt-oss-20b` and `openai/gpt-oss-120b` each answered a real chat call (`scripts/verify_providers.py`). The old catalog ids (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`) returned `model_not_found` for the available key and were removed. Gemini (3 of 4 models) and Pollinations re-verified live; `gemini-3.1-pro-preview` returned 429 (quota) |
+| Per-org provider credentials used by the gateway | done | `tests/integration/test_org_credentials.py`: org key + custom `base_url` reach the upstream request; two orgs and 20 concurrent mixed-org requests never see each other's key (ContextVar); rotation and disable take effect; undecryptable ciphertext is skipped, not fatal; keys never in `repr`, API output or response. **Live test**: real Groq call through the gateway with the platform env key removed, so only the encrypted org credential could have worked. Mutation-checked: removing the gateway wiring fails 7/9, adding a cross-request key leak fails 4/9 |
+| Org credential resolution order | done | org credential (label `default` first) > platform env key. Cache TTL 5 s (`TOMATO_ORG_CRED_TTL_S`), so a rotation or disable in another process takes at most that long |
+| Anthropic / OpenAI adapters with real keys | **not verified** | no key for either in this sandbox. `GROQ_API_KEY` is invalid; `OPENROUTER_API_KEY` is rejected (401), so OpenRouter is not in the catalog |
+| Groq key selection | note | catalog reads the key from env var named by `GROQ_KEY_ENV` (default `GROQ_API_KEY`); here the working key is `GROQ_API_KEY_2` |
+
+Test totals now: **84 passing** (75 + 9), real Postgres 16.2 + pgvector 0.6.2 and Redis. Docker is still unverified.
+
+## Milestone 1: repository, database, authentication, service health
 
 | Item | State | Evidence |
 |---|---|---|
@@ -38,7 +50,7 @@ Defects found and fixed while doing M1 (kept here because they were real):
 
 | Milestone | State |
 |---|---|
-| M2 gateway contract, two real providers, streaming, tools, per-org credentials | gateway contract exists from v1 and passes tests; second *reliable* provider + per-org credentials pending. Only `GEMINI_API_KEY` is configured in this sandbox, there is no `OPENAI_API_KEY`, so the "OpenAI" provider cannot be verified live |
+| M2 gateway contract, two real providers, streaming, tools, per-org credentials | two real providers (Gemini, Groq) + per-org credentials done (see above); live streaming/tool-call check on Groq and a third provider still pending |
 | M3 routing / fallback / breakers / chaos | implemented in v1, tested with mock providers; live two-provider chaos not yet shown |
 | M4 budgets, rate limits, accounting | implemented in v1, tested; daily budget columns added in 0002 but not enforced yet |
 | M5 semantic cache (pgvector) + guardrails | guardrails done in v1; cache migration to pgvector pending |

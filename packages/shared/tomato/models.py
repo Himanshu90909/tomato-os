@@ -21,6 +21,7 @@ class TeamConfig:
     pii_redaction: bool = True
     shadow_model: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    org_id: str | None = None
 
     @classmethod
     def from_row(cls, row: Any) -> "TeamConfig":
@@ -40,6 +41,7 @@ class TeamConfig:
             pii_redaction=bool(d.get("pii_redaction", True)),
             shadow_model=d.get("shadow_model"),
             metadata=d.get("metadata") or {},
+            org_id=str(d["org_id"]) if d.get("org_id") else None,
         )
 
 
@@ -62,7 +64,7 @@ class KeyContext:
                 "blocked_topics": t.blocked_topics, "routing_policy": t.routing_policy,
                 "cache_enabled": t.cache_enabled, "cache_threshold": t.cache_threshold,
                 "cache_ttl_seconds": t.cache_ttl_seconds, "pii_redaction": t.pii_redaction,
-                "shadow_model": t.shadow_model, "metadata": t.metadata,
+                "shadow_model": t.shadow_model, "metadata": t.metadata, "org_id": t.org_id,
             },
         }
 
@@ -79,6 +81,7 @@ class KeyContext:
             cache_ttl_seconds=t.get("cache_ttl_seconds", 3600),
             pii_redaction=t.get("pii_redaction", True),
             shadow_model=t.get("shadow_model"), metadata=t.get("metadata") or {},
+            org_id=t.get("org_id"),
         )
         return cls(key_id=d["key_id"], team=team, rpm=d["rpm"], prefix=d.get("prefix", ""))
 

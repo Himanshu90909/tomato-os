@@ -457,6 +457,10 @@ async def put_credential(body: CredentialIn, request: Request, p: Principal = De
              SET ciphertext=EXCLUDED.ciphertext, hint=EXCLUDED.hint, base_url=EXCLUDED.base_url, rotated_at=now()
            RETURNING id, provider, label, hint, base_url, enabled, created_at, rotated_at""",
         p.org_id, body.provider, body.label, ct, secret_hint(body.api_key), body.base_url, p.user_id)
+    try:
+        from tomato import orgcreds; orgcreds.invalidate(p.org_id)
+    except Exception:
+        pass
     await audit.record(action="provider.credential.put", org_id=p.org_id, actor_user_id=p.user_id, actor_label=p.email,
                        target_type="provider_credential", target_id=str(row["id"]), ip=client_ip(request),
                        details={"provider": body.provider, "label": body.label})
@@ -469,6 +473,10 @@ async def delete_credential(cred_id: str, request: Request, p: Principal = Depen
                              cred_id, p.org_id) if _is_uuid(cred_id) else None
     if not done:
         raise HTTPException(404, "credential not found")
+    try:
+        from tomato import orgcreds; orgcreds.invalidate(p.org_id)
+    except Exception:
+        pass
     await audit.record(action="provider.credential.delete", org_id=p.org_id, actor_user_id=p.user_id, actor_label=p.email,
                        target_type="provider_credential", target_id=cred_id, ip=client_ip(request))
     return {"deleted": cred_id}

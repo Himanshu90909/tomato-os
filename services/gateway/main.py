@@ -18,7 +18,7 @@ import orjson
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from tomato import cache, db, guardrails, limits, pii, pricing, providers, redisx, router, tracing
+from tomato import cache, db, guardrails, limits, orgcreds, pii, pricing, providers, redisx, router, tracing
 from tomato.config import settings
 from tomato.models import Attempt, TeamConfig, TraceRecord
 from tomato.security import authenticate
@@ -156,6 +156,11 @@ async def chat_completions(request: Request,
         return err(401, "Invalid or missing API key. Pass 'Authorization: Bearer tk_...'.",
                    "invalid_api_key", "authentication_error")
     team = key_ctx.team
+    # per-org provider credentials (encrypted at rest) override platform env keys for this request only
+    try:
+        providers.ORG_CREDS.set(await orgcreds.load(team.org_id))
+    except Exception:
+        providers.ORG_CREDS.set({})      # DB hiccup must not take the gateway down: fall back to platform keys
     chaos = parse_chaos(x_tomato_chaos)
     stream = bool(body.get("stream"))
     model_requested = str(body.get("model") or "auto")

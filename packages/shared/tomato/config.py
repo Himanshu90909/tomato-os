@@ -120,10 +120,14 @@ def _build_catalog() -> dict[str, ProviderSpec]:
 
     groq = ProviderSpec(
         name="groq", adapter="openai_compat", base_url="https://api.groq.com/openai/v1",
-        api_key_env="GROQ_API_KEY",
+        api_key_env=_env("GROQ_KEY_ENV", "GROQ_API_KEY"),
         models=(
-            ModelSpec("groq", "llama-3.3-70b-versatile", inr_per_1k(0.59), inr_per_1k(0.79), 0.76),
-            ModelSpec("groq", "llama-3.1-8b-instant", inr_per_1k(0.05), inr_per_1k(0.08), 0.55),
+            # Model ids below were checked against GET /openai/v1/models with a live key and exercised with a
+            # real chat call. Groq retires models often: re-verify with scripts/verify_providers.py.
+            ModelSpec("groq", "openai/gpt-oss-20b", inr_per_1k(0.10), inr_per_1k(0.50), 0.74, 131_072, True, True,
+                      "assumed_tier", "verified live; reasoning model, needs max_tokens headroom"),
+            ModelSpec("groq", "openai/gpt-oss-120b", inr_per_1k(0.15), inr_per_1k(0.60), 0.85, 131_072, True, True,
+                      "assumed_tier", "listed live"),
         ),
         timeout_seconds=_envf("GROQ_TIMEOUT_SECONDS", 20.0),
     )
@@ -150,6 +154,15 @@ def _build_catalog() -> dict[str, ProviderSpec]:
 
 
 PROVIDER_CATALOG: dict[str, ProviderSpec] = _build_catalog()
+
+
+def _org_provider_names() -> set[str]:
+    """Providers for which the *current request's org* has its own credential (see tomato.orgcreds)."""
+    try:
+        from .providers import ORG_CREDS
+        return set(ORG_CREDS.get())
+    except Exception:
+        return set()
 
 
 @dataclass
@@ -182,7 +195,7 @@ class Settings:
             if p.name == "mock" and not self.mock_provider:
                 continue
             if p.requires_key:
-                if not _env(p.api_key_env or ""):
+                if not _env(p.api_key_env or "") and p.name not in _org_provider_names():
                     continue
             out.append(p)
         return out

@@ -9,6 +9,7 @@ Everything the resilience story needs lives here:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import os
 import random
@@ -176,7 +177,24 @@ async def latencies() -> dict[str, float]:
 
 
 # --------------------------------------------------------------------------- adapters
+# Per-request, per-org provider credentials (provider name -> OrgCredential). Set by the gateway after auth,
+# via tomato.orgcreds. A ContextVar so concurrent requests from different orgs can never see each other's keys.
+ORG_CREDS: "contextvars.ContextVar[dict[str, Any]]" = contextvars.ContextVar("tomato_org_creds", default={})
+
+
+def _org_cred(spec: ProviderSpec):
+    return ORG_CREDS.get().get(spec.name)
+
+
+def _base_url(spec: ProviderSpec) -> str:
+    c = _org_cred(spec)
+    return (c.base_url if c and c.base_url else spec.base_url).rstrip("/")
+
+
 def _api_key(spec: ProviderSpec) -> str | None:
+    c = _org_cred(spec)
+    if c:
+        return c.api_key
     return os.getenv(spec.api_key_env) if spec.api_key_env else None
 
 
@@ -339,7 +357,7 @@ async def chat(spec: ProviderSpec, model: ModelSpec, body: dict, *, stream: bool
                 data = _mock_completion(model, body, stream=False)
             elif spec.adapter == "anthropic":
                 payload = _anthropic_payload(model, body, False)
-                r = await http().post(f"{spec.base_url}/messages", headers={
+                r = await http().post(f"{_base_url(spec)}/messages", headers={
                     **_headers(spec), "anthropic-version": "2023-06-01"},
                     json=payload, timeout=spec.timeout_seconds)
                 if r.status_code >= 400:
@@ -347,7 +365,7 @@ async def chat(spec: ProviderSpec, model: ModelSpec, body: dict, *, stream: bool
                 data = _anthropic_to_openai(r.json(), model)
             else:
                 payload = _openai_payload(model, body, False)
-                r = await http().post(f"{spec.base_url}/chat/completions",
+                r = await http().post(f"{_base_url(spec)}/chat/completions",
                                       headers=_headers(spec), json=payload,
                                       timeout=spec.timeout_seconds)
                 if r.status_code >= 400:
@@ -436,7 +454,7 @@ async def stream_chat(spec: ProviderSpec, model: ModelSpec, body: dict, *,
     if spec.adapter == "anthropic":
         payload = _anthropic_payload(model, body, True)
         timeout = httpx.Timeout(spec.timeout_seconds, connect=10.0)
-        async with http().stream("POST", f"{spec.base_url}/messages",
+        async with http().stream("POST", f"{_base_url(spec)}/messages",
                                  headers={**_headers(spec), "anthropic-version": "2023-06-01",
                                           "Accept": "text/event-stream"},
                                  json=payload, timeout=timeout) as r:
@@ -479,7 +497,7 @@ async def stream_chat(spec: ProviderSpec, model: ModelSpec, body: dict, *,
     # openai-compatible passthrough, parsing as we relay
     payload = _openai_payload(model, body, True)
     timeout = httpx.Timeout(spec.timeout_seconds, connect=10.0)
-    async with http().stream("POST", f"{spec.base_url}/chat/completions",
+    async with http().stream("POST", f"{_base_url(spec)}/chat/completions",
                              headers={**_headers(spec), "Accept": "text/event-stream"},
                              json=payload, timeout=timeout) as r:
         if r.status_code >= 400:
