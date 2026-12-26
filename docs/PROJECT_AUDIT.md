@@ -202,3 +202,23 @@ where it touches the instance, a live check.
 - Gateway hot path stays independent of the trace/eval pipeline.
 - Existing migrations stay additive; no table drops, no data reset.
 - The console keeps its visual identity and stays API-driven.
+
+---
+
+## 8. Status updates after this audit
+
+### M3 budget reservations — FIXED (2026-12-26)
+`limits.reserve()` replaces the read-then-write gate with one Lua script: it sweeps expired
+holds, applies the sliding-window RPM check, and admits the request only if
+`used + in-flight holds + this request` fits both the token and the INR budget. The hold is
+taken before dispatch and turned into real usage by `limits.reconcile()` in every terminal
+path (success, provider failure, pre-flight rejection, client disconnect). A hold left
+behind by a crashed process is swept after `HOLD_TTL_MS`.
+
+Evidence: `tests/integration/test_budget_reservations.py` — 20 concurrent requests against
+a budget that fits 5 now admit exactly 5, and the ledger never exceeds the cap. Full suite:
+88 passed, 1 skipped.
+
+Still open on M3: the ledger row is written by the trace worker; the reservation itself
+lives in Redis, so a Redis restart forgets in-flight holds (the ledger in Postgres is
+unaffected).

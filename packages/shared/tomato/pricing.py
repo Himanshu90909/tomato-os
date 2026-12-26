@@ -30,3 +30,18 @@ def messages_text(messages: list[dict]) -> str:
                 if isinstance(p, dict) and isinstance(p.get("text"), str):
                     parts.append(p["text"])
     return "\n".join(parts)
+
+
+def worst_case_inr_per_1k() -> float:
+    """Upper bound on cost per 1k tokens across the configured catalog.
+
+    Budget holds are taken before the route is chosen, so the hold uses the most expensive
+    configured model. Reconciliation replaces it with the real, selected-model cost.
+    """
+    from .config import settings
+    catalog = settings.providers() if callable(getattr(settings, "providers", None)) else settings.providers
+    worst = 0.0
+    for spec in catalog:
+        for m in spec.models:
+            worst = max(worst, float(m.cost_in_inr) + float(m.cost_out_inr))
+    return worst or 1.0

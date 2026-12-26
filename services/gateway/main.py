@@ -165,9 +165,11 @@ async def chat_completions(request: Request,
     stream = bool(body.get("stream"))
     model_requested = str(body.get("model") or "auto")
 
-    # ---- rate limit + budget in one Redis round trip
+    # ---- rate limit + budget hold, one atomic Redis script (see limits.reserve)
     projected = pricing.estimate_tokens(pricing.messages_text(body["messages"]))
-    gate = await limits.check_rpm_and_budget(key_ctx.key_id, key_ctx.rpm, team, projected)
+    projected_inr = round(projected / 1000.0 * pricing.worst_case_inr_per_1k(), 6)
+    gate = await limits.reserve(key_ctx.key_id, key_ctx.rpm, team, request_id, projected, projected_inr)
+    reserved = bool(gate.get("reserved"))
     remaining = gate["remaining"]
     if not gate["rpm_ok"]:
         retry_after = gate["retry_after"]
@@ -196,6 +198,8 @@ async def chat_completions(request: Request,
         resp.headers["X-Tomato-Request-Id"] = request_id
         await _trace_simple(request_id, started, team, key_ctx.key_id, model_requested,
                             403, "blocked_topic", stream, guardrail={"blocked_topic": hit})
+        if reserved:
+            await limits.release(team, request_id)
         return resp
 
     # ---- guardrails: PII redaction before anything leaves the gateway
@@ -222,6 +226,7 @@ async def chat_completions(request: Request,
         resp = err(503, exc.message, exc.code, "server_error")
         await _trace_simple(request_id, started, team, key_ctx.key_id, model_requested,
                             503, exc.code, stream)
+        await limits.reconcile(team, request_id, 0, 0.0)      # provider never called: drop the hold
         return resp
 
     if not plan.candidates:
@@ -229,6 +234,7 @@ async def chat_completions(request: Request,
                    "no_provider_available", "server_error")
         await _trace_simple(request_id, started, team, key_ctx.key_id, model_requested,
                             503, "no_provider_available", stream)
+        await limits.reconcile(team, request_id, 0, 0.0)
         return resp
 
     # ---- semantic cache lookup (exact hash first, then embeddings)
@@ -279,6 +285,7 @@ async def chat_completions(request: Request,
         await _trace_simple(request_id, started, team, key_ctx.key_id, model_requested,
                             status, exc.code, stream, guardrail=guardrail_meta,
                             attempts=getattr(exc, "attempts", []))
+        await limits.reconcile(team, request_id, 0, 0.0)
         return resp
 
     data = result.data
@@ -327,7 +334,7 @@ async def chat_completions(request: Request,
     tool_calls = sum(len(ch.get("message", {}).get("tool_calls") or []) for ch in data.get("choices", []))
     finish = (data.get("choices") or [{}])[0].get("finish_reason")
 
-    asyncio.create_task(limits.record_usage(team, total_tokens, cost))   # accounting, not a gate
+    asyncio.create_task(limits.reconcile(team, request_id, total_tokens, cost))  # hold -> usage
 
     # ---- cache write (deterministic answers only)
     if cache_enabled and scope and tool_calls == 0 and finish in ("stop", None) and not schema_meta.get("repair_attempted"):
@@ -393,11 +400,13 @@ async def _stream_response(request: Request, request_id: str, started: float, te
         await _trace_simple(request_id, started, team, key_id, model_requested,
                             exc.status or 502, exc.code, True, guardrail=guardrail_meta,
                             attempts=state["attempts"])
+        await limits.reconcile(team, request_id, 0, 0.0)
         return
     except asyncio.CancelledError:
         await _trace_simple(request_id, started, team, key_id, model_requested, 499,
                             "client_disconnected", True, guardrail=guardrail_meta,
                             attempts=state["attempts"])
+        await limits.reconcile(team, request_id, 0, 0.0)
         raise
 
     outcome = state["outcome"]
@@ -407,7 +416,7 @@ async def _stream_response(request: Request, request_id: str, started: float, te
     completion_tokens = int(usage.get("completion_tokens") or 0)
     total_tokens = int(usage.get("total_tokens") or prompt_tokens + completion_tokens)
     cost = pricing.cost_inr(spec, prompt_tokens, completion_tokens)
-    asyncio.create_task(limits.record_usage(team, total_tokens, cost))
+    asyncio.create_task(limits.reconcile(team, request_id, total_tokens, cost))
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     trace = TraceRecord(
