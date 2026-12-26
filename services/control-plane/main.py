@@ -337,6 +337,28 @@ async def list_traces(limit: int = Query(default=50, ge=1, le=500), team: str | 
     return {"traces": out}
 
 
+@app.get("/api/models")
+async def list_all_models(refresh: bool = False):
+    """Every model this deployment can route to: seed catalog + live provider discovery."""
+    from tomato import discovery
+    if refresh:
+        await discovery.refresh_all(force=True)
+    models = discovery.all_models()
+    return {
+        "count": len(models),
+        "routable": sum(1 for m in models if m.supports_tools),
+        "providers": sorted({m.provider for m in models}),
+        "errors": discovery.last_errors(),
+        "models": [
+            {"id": m.model, "provider": m.provider, "key": m.key, "context": m.context,
+             "cost_in_inr_per_1k": m.cost_in_inr, "cost_out_inr_per_1k": m.cost_out_inr,
+             "quality": m.quality, "supports_tools": m.supports_tools,
+             "price_source": m.price_source}
+            for m in sorted(models, key=lambda x: (x.provider, x.model))
+        ],
+    }
+
+
 @app.get("/api/providers")
 async def provider_health():
     out = []

@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
-from . import db, providers, redisx
+from . import db, discovery, providers, redisx
 from .config import ModelSpec, ProviderSpec, settings
 from .models import Attempt, TeamConfig
 from .pricing import estimate_tokens, messages_text
@@ -115,7 +115,7 @@ def _capable(m: ModelSpec, needs_tools: bool, needs_stream: bool, prompt_tokens:
 async def resolve(team: TeamConfig, requested: str | None, body: dict, *,
                   stream: bool = False) -> RoutePlan:
     requested = (requested or "auto").strip()
-    models = settings.model_specs()
+    models = discovery.routable() or settings.model_specs()
     needs_tools = bool(body.get("tools"))
     prompt_tokens = estimate_tokens(messages_text(body.get("messages") or []))
 
@@ -131,7 +131,7 @@ async def resolve(team: TeamConfig, requested: str | None, body: dict, *,
         chain: list[ModelSpec] = []
         for ref in rule.get("candidates") or []:
             prov, _, model = str(ref).partition("/")
-            spec = settings.find_model(prov, model)
+            spec = settings.find_model(prov, model) or discovery.find(prov, model)
             if spec:
                 chain.append(spec)
         if chain:
@@ -139,10 +139,10 @@ async def resolve(team: TeamConfig, requested: str | None, body: dict, *,
             return RoutePlan(policy=policy, requested=requested, alias=alias, candidates=chain)
 
     if requested not in ("auto", "", "default"):
-        explicit = settings.resolve_any_model(requested)
+        explicit = settings.resolve_any_model(requested) or discovery.find_any(requested)
         if explicit is None and "/" in requested:
             prov, _, model = requested.partition("/")
-            explicit = settings.find_model(prov, model)
+            explicit = settings.find_model(prov, model) or discovery.find(prov, model)
 
     pool = [m for m in models if _capable(m, needs_tools, stream, prompt_tokens)] or models
     lat = await providers.latencies()

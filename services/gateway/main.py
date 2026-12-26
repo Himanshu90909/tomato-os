@@ -18,7 +18,8 @@ import orjson
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from tomato import cache, db, guardrails, limits, orgcreds, pii, pricing, providers, redisx, router, tracing
+from tomato import (cache, db, discovery, guardrails, limits, orgcreds, pii, pricing,
+                    providers, redisx, router, tracing)
 from tomato.config import settings
 from tomato.models import Attempt, TeamConfig, TraceRecord
 from tomato.security import authenticate
@@ -33,6 +34,8 @@ START_TS = time.time()
 async def lifespan(app: FastAPI):
     await db.init_pool(min_size=4, max_size=50)
     tracing.start()
+    await discovery.hydrate()
+    asyncio.create_task(discovery.refresh_all())        # never blocks startup, never raises
     log.info("gateway up | providers=%s | eval_hooks=%s",
              [p.name for p in settings.providers()], settings.eval_hooks)
     yield
@@ -116,12 +119,13 @@ async def readyz():
 async def list_models():
     now = int(time.time())
     data = []
-    for m in settings.model_specs():
+    for m in discovery.all_models():
         data.append({
             "id": m.model, "object": "model", "created": now, "owned_by": m.provider,
             "tomato": {"provider": m.provider, "cost_in_inr_per_1k": m.cost_in_inr,
                        "cost_out_inr_per_1k": m.cost_out_inr, "quality": m.quality,
-                       "supports_tools": m.supports_tools, "context": m.context},
+                       "supports_tools": m.supports_tools, "context": m.context,
+                       "routable": m.supports_tools, "price_source": m.price_source},
         })
     return {"object": "list", "data": data}
 
@@ -130,7 +134,11 @@ async def list_models():
 async def list_providers():
     out = []
     for p in settings.providers():
-        out.append({"name": p.name, "adapter": p.adapter, "models": [m.model for m in p.models],
+        discovered_models = [m.model for m in discovery.discovered() if m.provider == p.name]
+        out.append({"name": p.name, "adapter": p.adapter,
+                    "models": sorted({m.model for m in p.models} | set(discovered_models)),
+                    "seed_models": [m.model for m in p.models],
+                    "discovered": len(discovered_models),
                     "breaker": await providers.breaker_status(p.name)})
     return {"providers": out}
 

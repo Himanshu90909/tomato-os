@@ -132,6 +132,29 @@ def _build_catalog() -> dict[str, ProviderSpec]:
         timeout_seconds=_envf("GROQ_TIMEOUT_SECONDS", 20.0),
     )
 
+    nvidia = ProviderSpec(
+        name="nvidia",
+        adapter="openai_compat",
+        base_url=_env("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+        api_key_env="NVIDIA_API_KEY",
+        models=(
+            # Seed only: the full list is discovered at runtime from GET /models
+            # (see packages/shared/tomato/discovery.py). Prices below are our estimates;
+            # NVIDIA's catalogue price per token is not published for every hosted model.
+            ModelSpec("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b", inr_per_1k(0.10),
+                      inr_per_1k(0.40), 0.78, 128_000, True, True, "estimated_default",
+                      "fast Nemotron tier; price estimated"),
+            ModelSpec("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", inr_per_1k(0.30),
+                      inr_per_1k(1.20), 0.90, 128_000, True, True, "estimated_default",
+                      "large reasoning/VL tier; price estimated"),
+            ModelSpec("nvidia", "qwen/qwen4-35b-a3b", inr_per_1k(0.20), inr_per_1k(0.80),
+                      0.84, 128_000, True, True, "estimated_default", "price estimated"),
+            ModelSpec("nvidia", "z-ai/glm-5.3-flash", inr_per_1k(0.12), inr_per_1k(0.50),
+                      0.80, 128_000, True, True, "estimated_default", "price estimated"),
+        ),
+        timeout_seconds=_envf("NVIDIA_TIMEOUT_SECONDS", 60.0),
+    )
+
     anthropic = ProviderSpec(
         name="anthropic", adapter="anthropic", base_url="https://api.anthropic.com/v1",
         api_key_env="ANTHROPIC_API_KEY",
@@ -150,7 +173,7 @@ def _build_catalog() -> dict[str, ProviderSpec]:
         ),
         timeout_seconds=1.0,
     )
-    return {p.name: p for p in (gemini, poll, openai, groq, anthropic, mock)}
+    return {p.name: p for p in (gemini, poll, openai, groq, nvidia, anthropic, mock)}
 
 
 PROVIDER_CATALOG: dict[str, ProviderSpec] = _build_catalog()
@@ -188,6 +211,19 @@ class Settings:
     shadow_stream: str = "tomato:shadow"
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO") or "INFO")
 
+    @staticmethod
+    def key_for(spec: ProviderSpec) -> str | None:
+        """Env key for a provider, honouring documented aliases.
+
+        A key issued by NVIDIA's OpenAI-compatible endpoint is often stored as
+        OPENAI_API_KEY, so the NVIDIA provider accepts either name.
+        """
+        aliases = {"nvidia": ("NVIDIA_API_KEY", "OPENAI_API_KEY")}.get(spec.name, (spec.api_key_env,))
+        for name in aliases:
+            if name and _env(name):
+                return _env(name)
+        return None
+
     def providers(self) -> list[ProviderSpec]:
         """Providers usable in this deployment (key present, or keyless)."""
         out = []
@@ -195,7 +231,7 @@ class Settings:
             if p.name == "mock" and not self.mock_provider:
                 continue
             if p.requires_key:
-                if not _env(p.api_key_env or "") and p.name not in _org_provider_names():
+                if not self.key_for(p) and p.name not in _org_provider_names():
                     continue
             out.append(p)
         return out

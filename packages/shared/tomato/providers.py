@@ -195,7 +195,11 @@ def _api_key(spec: ProviderSpec) -> str | None:
     c = _org_cred(spec)
     if c:
         return c.api_key
-    return os.getenv(spec.api_key_env) if spec.api_key_env else None
+    try:
+        from .config import settings
+        return settings.key_for(spec)
+    except Exception:
+        return os.getenv(spec.api_key_env) if spec.api_key_env else None
 
 
 def _headers(spec: ProviderSpec) -> dict[str, str]:
