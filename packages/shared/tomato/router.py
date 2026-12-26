@@ -145,6 +145,12 @@ async def resolve(team: TeamConfig, requested: str | None, body: dict, *,
             explicit = settings.find_model(prov, model) or discovery.find(prov, model)
 
     pool = [m for m in models if _capable(m, needs_tools, stream, prompt_tokens)] or models
+    # A reasoning model spends the caller's max_tokens on thinking and can return an empty
+    # answer. Keep them available, but never first in line for an `auto` request.
+    if requested in ("auto", "", "default"):
+        plain = [m for m in pool if not getattr(m, "reasoning", False)]
+        if plain:
+            pool = plain + [m for m in pool if getattr(m, "reasoning", False)]
     lat = await providers.latencies()
     q = await quality_scores()
 

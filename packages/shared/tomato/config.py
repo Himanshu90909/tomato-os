@@ -50,6 +50,7 @@ class ModelSpec:
     supports_stream: bool = True
     price_source: str = "list"     # list | chargeback_estimate | free_tier
     notes: str = ""
+    reasoning: bool = False        # bills thinking tokens as output; poor fit for short answers
 
     @property
     def key(self) -> str:

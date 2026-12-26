@@ -45,6 +45,14 @@ _REG: dict[str, list[ModelSpec]] = {"models": [], "at": 0.0}
 _LAST_ERROR: dict[str, str] = {}
 
 
+_REASONING = ("reasoning", "thinking", "think", "-r1", "r1-", "reasoner", "o1", "o3", "o4")
+
+
+def _is_reasoning(model_id: str) -> bool:
+    low = model_id.lower()
+    return any(tok in low for tok in _REASONING)
+
+
 def _is_chat(model_id: str) -> bool:
     low = model_id.lower()
     return not any(tok in low for tok in _NON_CHAT)
@@ -71,6 +79,7 @@ def _to_spec(provider: str, model_id: str) -> ModelSpec:
         supports_stream=chat,
         price_source=source,
         notes="" if source != "estimated_default" else "discovered from the provider; price is our estimate",
+        reasoning=_is_reasoning(model_id),
     )
 
 

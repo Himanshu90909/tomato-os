@@ -283,6 +283,23 @@ def _anthropic_payload(model: ModelSpec, body: dict, stream: bool) -> dict:
     return payload
 
 
+def _rescue_reasoning(data: dict) -> dict:
+    """Some reasoning models return content=null with the text in reasoning_content.
+
+    Returning a null answer to an OpenAI-compatible client is a bug, not a feature: we move
+    the text into `content` and flag it, so the caller can tell it was reasoning output.
+    """
+    try:
+        for choice in data.get("choices") or []:
+            msg = choice.get("message") or {}
+            if msg.get("content") in (None, "") and msg.get("reasoning_content"):
+                msg["content"] = msg["reasoning_content"]
+                data.setdefault("tomato_reasoning_rescued", True)
+    except Exception:
+        pass
+    return data
+
+
 def _anthropic_to_openai(data: dict, model: ModelSpec) -> dict:
     text_parts: list[str] = []
     tool_calls: list[dict] = []
@@ -376,7 +393,7 @@ async def chat(spec: ProviderSpec, model: ModelSpec, body: dict, *, stream: bool
                     raise _http_error(spec, r)
                 data = r.json()
             await record_latency(spec.name, model.model, (time.perf_counter() - t0) * 1000)
-            return data
+            return _rescue_reasoning(data)
         except ProviderError as exc:
             last = exc
             if not exc.retryable or attempt == attempts - 1:
