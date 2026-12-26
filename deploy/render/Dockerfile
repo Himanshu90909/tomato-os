@@ -6,7 +6,7 @@
 # durability; set GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY for real providers.
 FROM python:3.11-slim
 
-ENV PYTHONUNBUFFERED=1 \
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/packages/shared \
     PORT=8080 \
     PGDATA=/data/pg \
@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
-      postgresql postgresql-contrib postgresql-15-pgvector redis-server supervisor \
+      postgresql-15 postgresql-client-15 postgresql-15-pgvector redis-server supervisor \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -u 1000 tomato
 
