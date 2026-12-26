@@ -73,6 +73,14 @@ async def quality_scores() -> dict[str, float]:
     return out
 
 
+async def _known_reasoners() -> set[str]:
+    try:
+        raw = await redisx.client().smembers("tomato:reasoners")
+        return {r.decode() if isinstance(r, bytes) else str(r) for r in raw}
+    except Exception:
+        return set()
+
+
 async def _team_rules(team: TeamConfig) -> dict[str, dict]:
     hit = _RULES_CACHE.get(team.team_id)
     if hit and hit[0] > time.time():
@@ -148,7 +156,9 @@ async def resolve(team: TeamConfig, requested: str | None, body: dict, *,
     # A reasoning model spends the caller's max_tokens on thinking and can return an empty
     # answer. Keep them available, but never first in line for an `auto` request.
     if requested in ("auto", "", "default"):
-        plain = [m for m in pool if not getattr(m, "reasoning", False)]
+        known = await _known_reasoners()
+        plain = [m for m in pool
+                 if not getattr(m, "reasoning", False) and m.key not in known]
         if plain:
             pool = plain + [m for m in pool if getattr(m, "reasoning", False)]
     lat = await providers.latencies()

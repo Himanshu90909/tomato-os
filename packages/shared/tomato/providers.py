@@ -283,6 +283,20 @@ def _anthropic_payload(model: ModelSpec, body: dict, stream: bool) -> dict:
     return payload
 
 
+async def _note_reasoner(spec: ProviderSpec, model: ModelSpec) -> None:
+    """A model that answered with reasoning-only output is a bad default for `auto`.
+
+    Recorded in Redis with a TTL so the router stops picking it first, and it ages out on
+    its own if the provider changes behaviour.
+    """
+    try:
+        from . import redisx
+        await redisx.client().sadd("tomato:reasoners", f"{spec.name}/{model.model}")
+        await redisx.client().expire("tomato:reasoners", 7 * 24 * 3600)
+    except Exception:
+        pass
+
+
 def _rescue_reasoning(data: dict) -> dict:
     """Some reasoning models return content=null with the text in reasoning_content.
 
@@ -294,7 +308,7 @@ def _rescue_reasoning(data: dict) -> dict:
             msg = choice.get("message") or {}
             if msg.get("content") in (None, "") and msg.get("reasoning_content"):
                 msg["content"] = msg["reasoning_content"]
-                data.setdefault("tomato_reasoning_rescued", True)
+                data["tomato_reasoning_rescued"] = True
     except Exception:
         pass
     return data
@@ -393,7 +407,9 @@ async def chat(spec: ProviderSpec, model: ModelSpec, body: dict, *, stream: bool
                     raise _http_error(spec, r)
                 data = r.json()
             await record_latency(spec.name, model.model, (time.perf_counter() - t0) * 1000)
-            return _rescue_reasoning(data)
+            if data.get("tomato_reasoning_rescued"):
+                await _note_reasoner(spec, model)
+            return data
         except ProviderError as exc:
             last = exc
             if not exc.retryable or attempt == attempts - 1:
