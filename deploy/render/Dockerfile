@@ -4,7 +4,7 @@
 # Four FastAPI services + edge router, with Postgres (pgvector) and Redis inside the
 # container on ephemeral storage. Set DATABASE_URL / REDIS_URL to managed services for
 # durability; set GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY for real providers.
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/packages/shared \
