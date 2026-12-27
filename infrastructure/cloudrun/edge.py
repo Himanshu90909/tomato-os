@@ -31,7 +31,11 @@ def target(path: str) -> str:
 
 @app.api_route("/{path:path}", methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"])
 async def proxy(path: str, request: Request):
-    url = target("/" + path) + "/" + path
+    full = "/" + path
+    # The agent is mounted under /agent, so strip the prefix before forwarding: the service
+    # itself serves /, /chat, /api/orders and /healthz, not /agent/healthz.
+    upstream_path = path[6:] if full == "/agent" or full.startswith("/agent/") else path
+    url = target(full) + "/" + upstream_path
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
     body = await request.body()
     client = httpx.AsyncClient(timeout=None)

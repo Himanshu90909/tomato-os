@@ -171,3 +171,17 @@ def test_reasoning_only_answer_is_flagged_not_returned_as_content():
     out2 = providers._rescue_reasoning(ok)
     assert out2["choices"][0]["message"]["content"] == "hi there friend"
     assert not out2.get("tomato_reasoning_only")
+
+
+def test_edge_strips_the_agent_prefix():
+    """The agent serves /healthz, so /agent/healthz must forward as /healthz, not /agent/healthz."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "edge_mod", Path(__file__).resolve().parents[2] / "infrastructure" / "cloudrun" / "edge.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.target("/agent/healthz") == mod.AGENT
+    assert mod.target("/v1/chat/completions") == mod.GATEWAY
+    assert mod.target("/api/models") == mod.CONTROL
