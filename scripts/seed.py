@@ -129,7 +129,12 @@ async def main() -> None:
     await db.execute(
         """INSERT INTO routing_rules (team_id, alias, policy, candidates) VALUES ($1,'refund-agent','best_quality',$2)
            ON CONFLICT (team_id, alias) DO UPDATE SET policy=EXCLUDED.policy, candidates=EXCLUDED.candidates""",
-        refunds_id, ["gemini/gemini-2.5-flash", "pollinations/openai-fast"])
+        # Ordered by measured behaviour, not by brand: the tool-calling models we can actually
+        # reach first, the free tier last (it is daily-limited from a shared egress IP).
+        refunds_id, ["nvidia/qwen/qwen4-35b-a3b",
+                     "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+                     "gemini/gemini-2.5-flash",
+                     "pollinations/openai-fast"])
 
     # prompt registry: v1 baseline, v2 tool-using agent
     p = await db.fetchrow(
