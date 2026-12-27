@@ -309,6 +309,9 @@ def _rescue_reasoning(data: dict) -> dict:
             if msg.get("content") in (None, "") and msg.get("reasoning_content"):
                 msg["content"] = msg["reasoning_content"]
                 data["tomato_reasoning_rescued"] = True
+                choice = (data.get("choices") or [{}])[0]
+                if choice.get("finish_reason") == "length":
+                    data["tomato_reasoning_only"] = True
     except Exception:
         pass
     return data
@@ -407,6 +410,15 @@ async def chat(spec: ProviderSpec, model: ModelSpec, body: dict, *, stream: bool
                     raise _http_error(spec, r)
                 data = r.json()
             await record_latency(spec.name, model.model, (time.perf_counter() - t0) * 1000)
+            data = _rescue_reasoning(data)
+            if data.get("tomato_reasoning_only"):
+                # The model spent the caller's whole budget thinking and produced no answer.
+                # Remember it so `auto` stops choosing it, and let the router try the next
+                # candidate instead of returning a thinking trace as the completion.
+                await _note_reasoner(spec, model)
+                raise ProviderError(spec.name,
+                                    "model produced reasoning only (no answer within max_tokens)",
+                                    status=502, code="reasoning_only", retryable=False)
             if data.get("tomato_reasoning_rescued"):
                 await _note_reasoner(spec, model)
             return data

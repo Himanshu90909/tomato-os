@@ -214,7 +214,8 @@ async def run_nonstream(plan: RoutePlan, body: dict, chaos: set[str]) -> RunResu
             attempts.append(Attempt(spec.name, m.model,
                                     "timeout" if exc.code == "timeout" else "error",
                                     exc.message, int((time.perf_counter() - t0) * 1000), exc.retry_after))
-            if spec.name not in chaos or settings.chaos_affects_breaker:
+            # a model quirk is not a provider outage: do not count it against the breaker
+            if exc.code != "reasoning_only" and (spec.name not in chaos or settings.chaos_affects_breaker):
                 await providers.breaker_failure(spec.name, exc.message)
             last_error = exc
             continue

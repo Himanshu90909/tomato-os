@@ -201,6 +201,7 @@ class Settings:
     control_url: str = field(default_factory=lambda: _env("CONTROL_URL", "http://127.0.0.1:8081") or "")
     gateway_url: str = field(default_factory=lambda: _env("GATEWAY_URL", "http://127.0.0.1:8080") or "")
     eval_hooks: bool = field(default_factory=lambda: _env("TOMATO_EVAL_HOOKS", "0") == "1")
+    console_public: bool = field(default_factory=lambda: _env("TOMATO_CONSOLE_PUBLIC", "0") == "1")
     mock_provider: bool = field(default_factory=lambda: _env("TOMATO_MOCK_PROVIDER", "0") == "1")
     breaker_threshold: int = field(default_factory=lambda: _envi("BREAKER_FAILURE_THRESHOLD", 5))
     breaker_window: int = field(default_factory=lambda: _envi("BREAKER_WINDOW_SECONDS", 60))

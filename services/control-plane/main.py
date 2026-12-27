@@ -60,6 +60,11 @@ async def require_auth_for_legacy_api(request: Request, call_next):
         return await call_next(request)
     if ADMIN_TOKEN and (request.headers.get("x-admin-token") == ADMIN_TOKEN):
         return await call_next(request)
+    # A public console instance (TOMATO_CONSOLE_PUBLIC=1) exposes read-only dashboard data so
+    # the product can be shown without handing out an admin token. Every mutation still needs
+    # a session or the admin token, so nothing can be changed anonymously.
+    if settings.console_public and request.method in ("GET", "HEAD"):
+        return await call_next(request)
     auth = request.headers.get("authorization", "")
     principal = await _sessions.resolve(auth[7:].strip() if auth.lower().startswith("bearer ") else None)
     if principal and principal.org_role in ("owner", "admin"):

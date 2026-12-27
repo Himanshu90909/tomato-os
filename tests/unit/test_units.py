@@ -147,3 +147,27 @@ def test_prompt_template_rendering():
     out = worker.render("Order {{order_id}} for {{ amount }} INR", {"order_id": "TOM-1", "amount": "99"})
     assert out == "Order TOM-1 for 99 INR"
     assert worker.render("missing {{nope}} var", {}) == "missing  var"
+
+
+def test_reasoning_only_answer_is_flagged_not_returned_as_content():
+    """A model that spends the whole budget thinking must not look like a real answer."""
+    from tomato import providers
+
+    data = {
+        "choices": [{"index": 0, "finish_reason": "length",
+                     "message": {"role": "assistant", "content": None,
+                                 "reasoning_content": "Step 1: think about the greeting..."}}],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 250, "total_tokens": 270},
+    }
+    out = providers._rescue_reasoning(data)
+    assert out["tomato_reasoning_rescued"] is True
+    assert out["tomato_reasoning_only"] is True, "finish_reason=length means no answer was produced"
+    assert out["choices"][0]["message"]["content"].startswith("Step 1")
+
+    # a model that thinks briefly and then answers is fine and must not be flagged
+    ok = {"choices": [{"index": 0, "finish_reason": "stop",
+                       "message": {"role": "assistant", "content": "hi there friend",
+                                   "reasoning_content": "short think"}}]}
+    out2 = providers._rescue_reasoning(ok)
+    assert out2["choices"][0]["message"]["content"] == "hi there friend"
+    assert not out2.get("tomato_reasoning_only")
