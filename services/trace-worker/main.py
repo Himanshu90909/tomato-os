@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 from fastapi import FastAPI
 
-from tomato import cache, db, providers, redisx
+from tomato import cache, db, providers, redisx, tracing
 from tomato.config import settings
 from tomato.models import TraceRecord
 from tomato.pricing import cost_inr
@@ -125,44 +125,8 @@ async def trace_loop() -> None:
 
 
 async def persist_trace(t: dict[str, Any]) -> None:
-    """Insert the trace and roll up usage in ONE transaction.
-
-    Before: two separate statements. If the rollup failed after the trace committed, the redelivered event
-    hit ON CONFLICT DO NOTHING and the rollup was skipped forever (usage permanently under-counted).
-    """
-    async with db.pool().acquire() as conn:
-        async with conn.transaction():
-            inserted = await conn.fetchval(
-                """INSERT INTO traces (request_id, ts, team_id, team_slug, key_id, model_requested, model_used,
-                       provider, route_policy, status_code, error_code, latency_ms, ttft_ms, prompt_tokens,
-                       completion_tokens, total_tokens, cost_inr, cache_hit, fallback_count, fallback_from,
-                       attempts, guardrail, stream, tool_calls)
-                   VALUES ($1, to_timestamp($2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                           $16, $17, $18, $19, $20, $21, $22, $23, $24)
-                   ON CONFLICT (request_id) DO NOTHING
-                   RETURNING id""",
-                t.get("request_id"), float(t.get("ts") or time.time()), t.get("team_id"), t.get("team_slug"),
-                t.get("key_id"), t.get("model_requested"), t.get("model_used"), t.get("provider"),
-                t.get("route_policy"), int(t.get("status_code") or 0), t.get("error_code"),
-                int(t.get("latency_ms") or 0), t.get("ttft_ms"), int(t.get("prompt_tokens") or 0),
-                int(t.get("completion_tokens") or 0), int(t.get("total_tokens") or 0),
-                float(t.get("cost_inr") or 0), bool(t.get("cache_hit")), int(t.get("fallback_count") or 0),
-                t.get("fallback_from"), t.get("attempts") or [], t.get("guardrail") or {},
-                bool(t.get("stream")), int(t.get("tool_calls") or 0),
-            )
-            if not inserted or not t.get("team_id"):
-                return
-            await conn.execute(
-                """INSERT INTO usage_daily (team_id, day, requests, prompt_tokens, completion_tokens, cost_inr)
-                   VALUES ($1, (to_timestamp($2))::date, 1, $3, $4, $5)
-                   ON CONFLICT (team_id, day) DO UPDATE SET
-                     requests = usage_daily.requests + 1,
-                     prompt_tokens = usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
-                     completion_tokens = usage_daily.completion_tokens + EXCLUDED.completion_tokens,
-                     cost_inr = usage_daily.cost_inr + EXCLUDED.cost_inr""",
-                t["team_id"], float(t.get("ts") or time.time()), int(t.get("prompt_tokens") or 0),
-                int(t.get("completion_tokens") or 0), float(t.get("cost_inr") or 0),
-            )
+    """Delegates to the shared implementation so the queue path and the inline path agree."""
+    await tracing.persist_trace(t)
 
 
 # --------------------------------------------------------------------------- shadow consumer

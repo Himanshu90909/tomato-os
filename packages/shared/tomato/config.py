@@ -203,6 +203,10 @@ class Settings:
     eval_hooks: bool = field(default_factory=lambda: _env("TOMATO_EVAL_HOOKS", "0") == "1")
     # The lite profile is the single-container demo instance: its dashboard is meant to be
     # shown, so read-only dashboard data is public there unless explicitly switched off.
+    # redis  = gateway -> stream -> trace worker -> Postgres (multi-service deployments)
+    # inline = gateway writes traces itself (single-container / lite deployments)
+    trace_mode: str = field(default_factory=lambda: _env(
+        "TOMATO_TRACE_MODE", "inline" if _env("TOMATO_LITE", "0") == "1" else "redis"))
     console_public: bool = field(default_factory=lambda: _env(
         "TOMATO_CONSOLE_PUBLIC", "1" if _env("TOMATO_LITE", "0") == "1" else "0") == "1")
     mock_provider: bool = field(default_factory=lambda: _env("TOMATO_MOCK_PROVIDER", "0") == "1")
