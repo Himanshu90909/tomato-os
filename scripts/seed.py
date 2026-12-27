@@ -11,7 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packages" / "sh
 
 from datetime import datetime, timezone
 
-from tomato import db, redisx  # noqa: E402
+from pathlib import Path
+
+from tomato import db, redisx
+
+ROOT = Path(__file__).resolve().parent.parent  # noqa: E402
 from tomato.security import new_api_key  # noqa: E402
 
 TEAMS = [
@@ -171,6 +175,20 @@ async def main() -> None:
             datetime.fromisoformat(o[7].replace("Z", "+00:00")),
             datetime.fromisoformat(o[8].replace("Z", "+00:00")) if o[8] else None,
             o[9])
+
+    # The refund agent is a separate process that must authenticate like any other client,
+    # so the seed hands it its team key on disk (never through the model's prompt).
+    try:
+        keys_path = ROOT / ".secrets" / "keys.json"
+        keys_path.parent.mkdir(parents=True, exist_ok=True)
+        real = {k: v for k, v in out.items() if not str(v).startswith("(")}
+        if real:
+            existing = json.loads(keys_path.read_text()) if keys_path.exists() else {}
+            existing.update(real)
+            keys_path.write_text(json.dumps(existing, indent=2))
+            keys_path.chmod(0o600)
+    except Exception as exc:                       # noqa: BLE001 - never fail the seed for this
+        print(f"could not write agent keys: {exc}")
 
     await redisx.bump_auth_epoch()
     print(json.dumps({"teams": out}, indent=2))

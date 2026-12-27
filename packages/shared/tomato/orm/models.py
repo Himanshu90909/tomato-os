@@ -349,9 +349,22 @@ class LegacySemanticCache(Base):
     hits: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
 
 
+class Customer(Base):
+    """The account a refund must belong to; ownership is checked against this, not the prompt."""
+    __tablename__ = "customers"
+    customer_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str | None] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(Text)
+    tier: Mapped[str] = mapped_column(Text, nullable=False, server_default="standard")
+    created_at: Mapped[datetime] = _now()
+
+
 class Order(Base):
     __tablename__ = "orders"
     order_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    customer_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("customers.customer_id", ondelete="SET NULL"))
     customer_name: Mapped[str] = mapped_column(Text, nullable=False)
     email: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(Text)
@@ -362,6 +375,30 @@ class Order(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refundable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
 
+    __table_args__ = (Index("orders_customer_idx", "customer_id"),)
+
+
+class RefundApproval(Base):
+    """The human gate. A refund above the auto-approval limit cannot execute without a row here."""
+    __tablename__ = "refund_approvals"
+    approval_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    order_id: Mapped[str] = mapped_column(Text, ForeignKey("orders.order_id", ondelete="CASCADE"),
+                                          nullable=False)
+    amount_inr: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    requested_by: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now()
+
+    __table_args__ = (
+        Index("refund_approvals_order_idx", "order_id", "created_at"),
+        Index("refund_approvals_state_idx", "state", postgresql_where=text("state = 'pending'")),
+    )
+
 
 class RefundAction(Base):
     __tablename__ = "refund_actions"
@@ -371,7 +408,18 @@ class RefundAction(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     decision: Mapped[str] = mapped_column(Text, nullable=False)
     trace_id: Mapped[str | None] = mapped_column(Text)
+    refund_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("refund_approvals.approval_id"))
+    executed_by: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _now()
+
+    __table_args__ = (
+        Index("refund_actions_idem_uniq", "idempotency_key", unique=True,
+              postgresql_where=text("idempotency_key IS NOT NULL")),
+        Index("refund_actions_order_idx", "order_id", "created_at"),
+    )
 
 
 __all__ = [n for n in dir() if n[0].isupper()] + ["relationship", "ARRAY", "String", "Text"]
