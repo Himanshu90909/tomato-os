@@ -346,8 +346,11 @@ async def list_traces(limit: int = Query(default=50, ge=1, le=500), team: str | 
 async def list_all_models(refresh: bool = False):
     """Every model this deployment can route to: seed catalog + live provider discovery."""
     from tomato import discovery
-    if refresh:
-        await discovery.refresh_all(force=True)
+    # A cold control-plane process starts with an empty registry: hydrate from the shared
+    # Redis cache first, and only go to the providers when even that is empty.
+    await discovery.hydrate()
+    if refresh or not discovery.discovered():
+        await discovery.refresh_all(force=refresh)
     models = discovery.all_models()
     return {
         "count": len(models),
